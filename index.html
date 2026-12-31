@@ -227,6 +227,7 @@
   .hs-l { font-size: 12px; color: rgb(255 255 255 / .76); font-weight: 500; white-space: nowrap; }
   .hs-v { font-size: 15px; font-weight: 700; margin-top: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .hs-v.ell { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .hs-s { font-size: 11px; color: rgb(255 255 255 / .72); font-weight: 500; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .hs { min-width: 0; }
   .hero-goal { margin-top: 16px; }
   .hg-top { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: rgb(255 255 255 / .76); margin-bottom: 6px; }
@@ -266,6 +267,15 @@
   .inwrap.sm { height: 44px; padding: 0 10px; }
   .inwrap input.left { text-align: left; }
   .inwrap input[type="date"] { text-align: left; -webkit-appearance: none; appearance: none; }
+  .flabel-s { color: var(--faint); font-weight: 500; margin-left: 3px; }
+  .grossline {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--fill); border-radius: 12px; padding: 9px 12px; min-height: 44px;
+  }
+  .grossline .gl-l { display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; font-weight: 700; min-width: 0; }
+  .grossline .gl-sub { font-size: 11.5px; color: var(--quiet); font-weight: 500; }
+  .grossline .gl-v { font-size: 17px; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .grossline .gl-v.zero { color: var(--quiet); font-weight: 600; }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .stepper { display: flex; align-items: center; background: var(--fill); border-radius: 12px; height: 48px; min-width: 0; transition: box-shadow .12s ease-out; }
   .stepper:focus-within { box-shadow: var(--ring); }
@@ -327,6 +337,7 @@
   .statgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 8px; margin-top: 16px; }
   .sl { font-size: 12px; color: var(--quiet); font-weight: 500; white-space: nowrap; }
   .sv { font-size: 15px; font-weight: 700; margin-top: 2px; white-space: nowrap; }
+  .sv-s { font-size: 11px; color: var(--quiet); font-weight: 500; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .goal { margin-top: 16px; }
   .goalhead { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--quiet); margin-bottom: 6px; }
   .goaltrack { height: 6px; border-radius: 999px; background: var(--fill); overflow: hidden; }
@@ -961,6 +972,8 @@
     raw = raw && typeof raw === 'object' ? raw : {};
     var rec = {
       income: Math.min(toInt(raw.income), MAX_MONEY),
+      /* 배달앱 미션 수입(선택). 예전 저장값에 없으면 0으로 채워 기존 기록 그대로 호환 */
+      missionIncome: Math.min(toInt(raw.missionIncome), MAX_MONEY),
       calls: Math.min(toInt(raw.calls), 10000),
       driveMin: Math.min(toInt(raw.driveMin), 1440),
       fuel: Math.min(toInt(raw.fuel), MAX_MONEY),
@@ -982,7 +995,7 @@
   }
   function isDayEmpty(rec) {
     rec = rec || {};
-    if (toInt(rec.income) || toInt(rec.calls) || toInt(rec.driveMin) || toInt(rec.fuel) || toInt(rec.food) || toInt(rec.feeManual)) return false;
+    if (toInt(rec.income) || toInt(rec.missionIncome) || toInt(rec.calls) || toInt(rec.driveMin) || toInt(rec.fuel) || toInt(rec.food) || toInt(rec.feeManual)) return false;
     if (Array.isArray(rec.specials) && rec.specials.length > 0) return false;
     return true;
   }
@@ -1119,7 +1132,7 @@
 
   function emptyCalc() {
     return {
-      income: 0, calls: 0, driveMin: 0, hours: 0,
+      income: 0, missionIncome: 0, gross: 0, calls: 0, driveMin: 0, hours: 0,
       fuel: 0, food: 0, repair: 0, supply: 0, specialTotal: 0,
       withholding: 0, fee: 0,
       fixed: { lease: 0, insurance: 0, deduction: 0, total: 0, divisor: 30 }, fixedTotal: 0,
@@ -1132,7 +1145,12 @@
   function calcDay(dateStrValue, rec, s) {
     rec = rec || sanitizeDay({});
     s = s || DEFAULT_SETTINGS;
+    /* income = 배달 수입(콜 수입). missionIncome = 배달앱 미션 수입(별도 입력).
+       세전 총수입 gross = 배달 수입 + 미션 수입.
+       원천징수·수수료는 기존처럼 배달 수입(income) 기준으로만 계산한다. */
     var income = toInt(rec.income);
+    var missionIncome = toInt(rec.missionIncome);
+    var gross = income + missionIncome;
     var calls = toInt(rec.calls);
     var driveMin = toInt(rec.driveMin);
     var fuel = toInt(rec.fuel);
@@ -1149,16 +1167,18 @@
     var fee = computeFee(income, rec, s);
     var fixed = fixedDaily(dateStrValue, s);
     var totalDeduct = withholding + fee + fixed.total + fuel + food + specialTotal;
-    var net = income - totalDeduct;
+    var net = gross - totalDeduct;
     var hours = driveMin / 60;
     return {
-      income: income, calls: calls, driveMin: driveMin, hours: hours,
+      income: income, missionIncome: missionIncome, gross: gross, calls: calls, driveMin: driveMin, hours: hours,
       fuel: fuel, food: food, repair: repair, supply: supply, specialTotal: specialTotal,
       withholding: withholding, fee: fee,
       fixed: fixed, fixedTotal: fixed.total,
       totalDeduct: totalDeduct, net: net,
+      /* 평균단가는 배달 콜 기준(배달 수입 ÷ 콜 수) — 미션 수입 제외 */
       avgUnit: calls > 0 ? Math.round(income / calls) : 0,
-      hourlyGross: hours > 0 ? Math.round(income / hours) : 0,
+      /* 세전 시급 = 세전 총수입(배달 + 미션) ÷ 운행 시간 */
+      hourlyGross: hours > 0 ? Math.round(gross / hours) : 0,
       hourlyNet: hours > 0 ? Math.round(net / hours) : 0,
       specials: specials
     };
@@ -1166,7 +1186,7 @@
 
   function emptyAgg() {
     return {
-      days: 0, income: 0, calls: 0, driveMin: 0,
+      days: 0, income: 0, missionIncome: 0, gross: 0, calls: 0, driveMin: 0,
       fuel: 0, food: 0, repair: 0, supply: 0, specialTotal: 0,
       withholding: 0, fee: 0, leaseTotal: 0, insuranceTotal: 0, deductionTotal: 0, fixedTotal: 0, totalDeduct: 0, net: 0
     };
@@ -1180,6 +1200,8 @@
       var c = calcDay(dates[i], rec, s);
       agg.days += 1;
       agg.income += c.income;
+      agg.missionIncome += c.missionIncome;
+      agg.gross += c.gross;
       agg.calls += c.calls;
       agg.driveMin += c.driveMin;
       agg.fuel += c.fuel;
@@ -1199,7 +1221,7 @@
     var hours = agg.driveMin / 60;
     agg.hours = hours;
     agg.avgUnit = agg.calls > 0 ? Math.round(agg.income / agg.calls) : 0;
-    agg.hourlyGross = hours > 0 ? Math.round(agg.income / hours) : 0;
+    agg.hourlyGross = hours > 0 ? Math.round(agg.gross / hours) : 0;
     agg.hourlyNet = hours > 0 ? Math.round(agg.net / hours) : 0;
     return agg;
   }
@@ -1283,7 +1305,7 @@
       if (Object.prototype.hasOwnProperty.call(daysMap, k) && isValidDateStr(k) && !isDayEmpty(daysMap[k])) dates.push(k);
     }
     dates.sort();
-    var head = ['날짜', '요일', '총수입', '콜수', '운행시간(분)', '평균단가', '시급', '원천징수', '수수료', '고정지출(1일)', '일차감', '유류비', '식비', '정비', '소모품', '순수익', '실수령시급', '특이지출메모', '정산예정일'];
+    var head = ['날짜', '요일', '배달수입', '미션수입', '세전총수입', '콜수', '운행시간(분)', '평균단가', '시급', '원천징수', '수수료', '고정지출(1일)', '일차감', '유류비', '식비', '정비', '소모품', '순수익', '실수령시급', '특이지출메모', '정산예정일'];
     var rows = [head.map(csvCell).join(',')];
     var extra = s.settlementExtraHolidays;
     for (var i = 0; i < dates.length; i++) {
@@ -1295,7 +1317,7 @@
         memo.push((it.t === 'supply' ? '소모품' : '정비') + ':' + (it.m || '') + ' ' + toInt(it.a) + '원');
       }
       var si = settlementInfo(d, extra);
-      rows.push([d, weekdayName(d), c.income, c.calls, c.driveMin, c.avgUnit, c.hourlyGross, c.withholding, c.fee, c.fixedTotal, c.fixed.deduction, c.fuel, c.food, c.repair, c.supply, c.net, c.hourlyNet, memo.join(' / '), si.date + '(' + weekdayName(si.date) + ')'].map(csvCell).join(','));
+      rows.push([d, weekdayName(d), c.income, c.missionIncome, c.gross, c.calls, c.driveMin, c.avgUnit, c.hourlyGross, c.withholding, c.fee, c.fixedTotal, c.fixed.deduction, c.fuel, c.food, c.repair, c.supply, c.net, c.hourlyNet, memo.join(' / '), si.date + '(' + weekdayName(si.date) + ')'].map(csvCell).join(','));
     }
     return '\uFEFF' + rows.join('\r\n') + '\r\n';
   }
@@ -1423,10 +1445,12 @@
   }
   function ledgerCatColor(cat) { return LEDGER_CAT_COLORS[cat] || '#8B8D98'; }
 
-  /* 통장에 실제로 꽂히는 정산 입금액 = 총수입 − 원천징수 − 수수료 − 일차감 */
+  /* 통장에 실제로 꽂히는 정산 입금액 = 세전 총수입(배달 + 미션) − 원천징수 − 수수료 − 일차감 */
   function deliveryDeposit(c) {
-    var ded = c && c.fixed && c.fixed.deduction ? toInt(c.fixed.deduction) : 0;
-    return toInt(c.income) - toInt(c.withholding) - toInt(c.fee) - ded;
+    if (!c) return 0;
+    var gross = c.gross != null ? toInt(c.gross) : toInt(c.income);
+    var ded = c.fixed && c.fixed.deduction ? toInt(c.fixed.deduction) : 0;
+    return gross - toInt(c.withholding) - toInt(c.fee) - ded;
   }
   function deliveryEntry(dateStrValue, rec, s) {
     var c = calcDay(dateStrValue, rec, s);
@@ -1446,7 +1470,7 @@
     }
     return {
       workDate: dateStrValue, settleDate: si.date, skippedCount: si.skippedCount,
-      incomeDate: incDate, incomeAmount: amt, deposit: deposit, net: c.net,
+      incomeDate: incDate, incomeAmount: amt, deposit: deposit, net: c.net, gross: c.gross, mission: toInt(c.missionIncome),
       deduction: toInt(c.fixed.deduction), expenses: exps, calc: c
     };
   }
@@ -1465,7 +1489,8 @@
       if (ent.incomeAmount > 0) {
         items.push({
           key: 'auto-inc-' + k, date: ent.incomeDate, type: 'income', source: 'auto', name: '배달 정산',
-          cat: '배달 정산', amount: ent.incomeAmount, memo: fmtMD(k) + ' 운행',
+          cat: '배달 정산', amount: ent.incomeAmount,
+          memo: fmtMD(k) + ' 운행' + (ent.mission > 0 ? ' · 미션 ' + fmtWon(ent.mission) + ' 포함' : ''),
           workDate: k, settleDate: ent.settleDate, deduction: ent.deduction
         });
       } else if (ent.incomeAmount < 0) {
@@ -1600,7 +1625,7 @@
     if (!/^\d{4}-\d{2}$/.test(String(ym))) return '';
     return ym + '-' + pad2(daysInMonth(ym));
   }
-  /* 현재 달성 금액 = [startDate ~ deadline] 기간 rl_day 기록의 세전 총수입(rec.income) 자동 합계.
+  /* 현재 달성 금액 = [startDate ~ deadline] 기간 rl_day 기록의 세전 총수입(배달 수입 + 미션 수입) 자동 합계.
      목표 날짜가 없으면 시작일 ~ 오늘 합계로 계산한다. */
   function goalProgress(goal, daysMap, today) {
     var g = sanitizeGoal(goal);
@@ -1617,8 +1642,8 @@
       if (k < start || k > end) continue;
       var rec = daysMap[k];
       if (!rec || isDayEmpty(rec)) continue;
-      var inc = toInt(rec.income);
-      entries.push({ date: k, income: inc });
+      var inc = toInt(rec.income) + toInt(rec.missionIncome);
+      entries.push({ date: k, income: inc, mission: toInt(rec.missionIncome) });
       total += inc;
     }
     var target = g.target;
@@ -1716,7 +1741,7 @@
     for (var i = 0; i < dates.length; i++) {
       var rec = daysMap[dates[i]];
       if (!rec || isDayEmpty(rec)) continue;
-      total += toInt(rec.income);
+      total += toInt(rec.income) + toInt(rec.missionIncome);
     }
     return total;
   }
@@ -2154,6 +2179,7 @@
     var pills = '<span class="hp">정산 예정 ' + C.fmtSettlementLong(si.date) + '</span>';
     if (si.skippedCount > 0) pills += '<span class="hp">공휴일 ' + si.skippedCount + '일 제외</span>';
     if (!C.isDayEmpty(state.rec)) pills += '<span class="hp accent">입금 예정 ' + C.fmtWon(C.deliveryDeposit(c)) + '</span>';
+    if (c.missionIncome > 0) pills += '<span class="hp">미션 수입 +' + C.fmtWon(c.missionIncome) + '</span>';
     var goalHTML = '';
     if (settings.dailyGoal > 0) {
       var pct = c.net > 0 ? (c.net / settings.dailyGoal * 100) : 0;
@@ -2165,16 +2191,16 @@
         '<div class="hg-track"><div class="hg-fill" style="width:' + w + '%"></div></div></div>';
     }
     var stats = [
-      ['세전 총수입', C.fmtWon(c.income)],
-      ['총 지출·공제', C.fmtWon(c.totalDeduct)],
-      ['총 콜 수', C.fmtNum(c.calls) + '콜'],
-      ['평균단가', c.calls > 0 ? C.fmtWon(c.avgUnit) : '–'],
-      ['운행 시간', C.fmtHours(c.driveMin)],
-      ['실수령 시급', c.driveMin > 0 ? C.fmtWon(c.hourlyNet) : '–']
+      ['세전 총수입', C.fmtWon(c.gross), c.missionIncome > 0 ? ('미션 ' + C.fmtCompact(c.missionIncome) + ' 포함') : ''],
+      ['총 지출·공제', C.fmtWon(c.totalDeduct), ''],
+      ['총 콜 수', C.fmtNum(c.calls) + '콜', ''],
+      ['평균단가', c.calls > 0 ? C.fmtWon(c.avgUnit) : '–', c.missionIncome > 0 ? '배달 기준' : ''],
+      ['운행 시간', C.fmtHours(c.driveMin), ''],
+      ['실수령 시급', c.driveMin > 0 ? C.fmtWon(c.hourlyNet) : '–', '']
     ];
     var statsHTML = '';
     for (var i = 0; i < stats.length; i++) {
-      statsHTML += '<div class="hs"><div class="hs-l">' + stats[i][0] + '</div><div class="hs-v">' + stats[i][1] + '</div></div>';
+      statsHTML += '<div class="hs"><div class="hs-l">' + stats[i][0] + '</div><div class="hs-v">' + stats[i][1] + '</div>' + (stats[i][2] ? '<div class="hs-s">' + stats[i][2] + '</div>' : '') + '</div>';
     }
     return '<div class="hero-label">순수익</div>' +
       '<div class="hero-num">' + C.fmtNum(c.net) + '<span class="hero-won">원</span></div>' +
@@ -2213,7 +2239,7 @@
   function breakdownHTML(date, c) {
     if (C.isDayEmpty(state.rec)) {
       return '<div class="cardhead"><h2>지출 · 공제 명세</h2></div>' +
-        '<p class="empty">총 수입을 입력하면 원천징수·수수료·고정지출·지출 내역이 여기에 정리돼요.</p>';
+        '<p class="empty">배달 수입이나 미션 수입을 입력하면 원천징수·수수료·고정지출·지출 내역이 여기에 정리돼요.</p>';
     }
     var rows = [];
     if (settings.withholdingOn) {
@@ -2271,6 +2297,14 @@
     return out;
   }
 
+  function grossLineHTML(rec) {
+    var inc = C.toInt(rec.income), mis = C.toInt(rec.missionIncome);
+    var gross = inc + mis;
+    var sub = mis > 0 ? ('배달 ' + C.fmtWon(inc) + ' + 미션 ' + C.fmtWon(mis)) : '배달 수입 + 미션 수입 = 세전 총수입';
+    return '<span class="gl-l"><span>세전 총수입</span><span class="gl-sub">' + sub + '</span></span>' +
+      '<span class="gl-v' + (gross > 0 ? '' : ' zero') + '" id="fGrossVal">' + C.fmtWon(gross) + '</span>';
+  }
+
   function formHTML(date) {
     var rec = state.rec;
     var h = Math.floor(rec.driveMin / 60), m = rec.driveMin % 60;
@@ -2281,8 +2315,11 @@
       '<div class="inwrap"><input id="fFeeManual" inputmode="numeric" placeholder="0" value="' + (rec.feeManual ? rec.feeManual : '') + '"><span class="unit">원</span></div></div>' : '';
     return '<form id="dayForm" class="card form" autocomplete="off" novalidate>' +
       '<div class="cardhead"><h2>' + title + '</h2><span class="saved" id="savedState">' + sub + '</span></div>' +
-      '<div class="field"><label class="flabel" for="fIncome">총 수입</label>' +
-        '<div class="inwrap xl"><input id="fIncome" inputmode="numeric" placeholder="0" aria-label="총 수입" value="' + (rec.income ? rec.income : '') + '"><span class="unit">원</span></div></div>' +
+      '<div class="field"><label class="flabel" for="fIncome">배달 수입 <span class="flabel-s">(총 수입)</span></label>' +
+        '<div class="inwrap xl"><input id="fIncome" inputmode="numeric" placeholder="0" aria-label="배달 수입 (총 수입)" value="' + (rec.income ? rec.income : '') + '"><span class="unit">원</span></div></div>' +
+      '<div class="field"><label class="flabel" for="fMission">미션 수입 <span class="flabel-s">(선택 · 없으면 비워 두세요)</span></label>' +
+        '<div class="inwrap"><input id="fMission" inputmode="numeric" placeholder="0" aria-label="미션 수입" value="' + (rec.missionIncome ? rec.missionIncome : '') + '"><span class="unit">원</span></div></div>' +
+      '<div class="grossline" id="fGrossLine" aria-live="polite">' + grossLineHTML(rec) + '</div>' +
       '<div class="row2">' +
         '<div class="field"><span class="flabel">콜 개수</span>' +
           '<div class="stepper">' +
@@ -2377,6 +2414,8 @@
     if (hero) hero.innerHTML = heroHTML(date, c);
     var bd = $('#breakdownDay');
     if (bd) bd.innerHTML = breakdownHTML(date, c);
+    var gl = $('#fGrossLine');
+    if (gl) gl.innerHTML = grossLineHTML(state.rec);
     var pw = $('#dayPayWrap');
     if (pw) pw.innerHTML = payBannerHTML(date);
   }
@@ -2422,6 +2461,7 @@
     if (!t || !t.tagName) return;
     if (t.id === 'dayInput') return;
     if (t.id === 'fIncome') state.rec.income = C.toInt(t.value);
+    else if (t.id === 'fMission') state.rec.missionIncome = C.toInt(t.value);
     else if (t.id === 'fCalls') state.rec.calls = C.toInt(t.value);
     else if (t.id === 'fHours' || t.id === 'fMins') {
       var hEl = $('#fHours'), mEl = $('#fMins');
@@ -2449,7 +2489,7 @@
   function onDayChange(e) {
     var t = e.target;
     if (!t || !t.tagName) return;
-    var map = { fIncome: 'income', fCalls: 'calls', fFuel: 'fuel', fFood: 'food', fFeeManual: 'feeManual' };
+    var map = { fIncome: 'income', fMission: 'missionIncome', fCalls: 'calls', fFuel: 'fuel', fFood: 'food', fFeeManual: 'feeManual' };
     if (map[t.id]) {
       var v = state.rec[map[t.id]];
       t.value = v ? String(v) : '';
@@ -2479,16 +2519,16 @@
 
   function stats6HTML(c) {
     var stats = [
-      ['세전 총수입', C.fmtWon(c.income)],
-      ['총 콜 수', C.fmtNum(c.calls) + '콜'],
-      ['평균단가', c.calls > 0 ? C.fmtWon(c.avgUnit) : '–'],
-      ['운행 시간', C.fmtHours(c.driveMin)],
-      ['세전 시급', c.driveMin > 0 ? C.fmtWon(c.hourlyGross) : '–'],
-      ['실수령 시급', c.driveMin > 0 ? C.fmtWon(c.hourlyNet) : '–']
+      ['세전 총수입', C.fmtWon(c.gross), c.missionIncome > 0 ? ('미션 ' + C.fmtCompact(c.missionIncome) + ' 포함') : ''],
+      ['총 콜 수', C.fmtNum(c.calls) + '콜', ''],
+      ['평균단가', c.calls > 0 ? C.fmtWon(c.avgUnit) : '–', c.missionIncome > 0 ? '배달 기준' : ''],
+      ['운행 시간', C.fmtHours(c.driveMin), ''],
+      ['세전 시급', c.driveMin > 0 ? C.fmtWon(c.hourlyGross) : '–', ''],
+      ['실수령 시급', c.driveMin > 0 ? C.fmtWon(c.hourlyNet) : '–', '']
     ];
     var out = '<div class="statgrid">';
     for (var i = 0; i < stats.length; i++) {
-      out += '<div class="sg"><div class="sl">' + stats[i][0] + '</div><div class="sv">' + stats[i][1] + '</div></div>';
+      out += '<div class="sg"><div class="sl">' + stats[i][0] + '</div><div class="sv">' + stats[i][1] + '</div>' + (stats[i][2] ? '<div class="sv-s">' + stats[i][2] + '</div>' : '') + '</div>';
     }
     return out + '</div><div class="dtotal" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);"><span>총 지출 · 공제</span><span style="color:var(--neg);">' + (c.totalDeduct > 0 ? '−' : '') + C.fmtWon(c.totalDeduct) + '</span></div>';
   }
@@ -2553,7 +2593,7 @@
         var si = C.settlementInfo(d, settings.settlementExtraHolidays);
         rows += '<button type="button" class="drowbtn' + (isToday ? ' isToday' : '') + '" data-act="pick-date" data-date="' + d + '">' +
           '<span class="dtop"><span class="dwd">' + dayTxt + '<span class="settle-badge">정산 ' + C.fmtSettlementBadge(si.date) + '</span></span><span class="damt' + (c.net < 0 ? ' neg' : '') + '">' + C.fmtWon(c.net) + '</span></span>' +
-          '<span class="dsub">총수입 ' + C.fmtWon(c.income) + ' · 콜 ' + C.fmtNum(c.calls) + ' · ' + C.fmtHours(c.driveMin) + '</span></button>';
+          '<span class="dsub">세전 총수입 ' + C.fmtWon(c.gross) + (c.missionIncome > 0 ? ' (미션 ' + C.fmtWon(c.missionIncome) + ')' : '') + ' · 콜 ' + C.fmtNum(c.calls) + ' · ' + C.fmtHours(c.driveMin) + '</span></button>';
       } else {
         rows += '<button type="button" class="drowbtn emptyrow' + (isToday ? ' isToday' : '') + '" data-act="pick-date" data-date="' + d + '">' +
           '<span class="dtop"><span class="dwd">' + dayTxt + '</span><span class="damt">–</span></span>' +
@@ -2808,7 +2848,7 @@
           '<button type="button" class="segbtn" data-act="seg-fee" data-v="manual" aria-pressed="' + (s.feeMode === 'manual' ? 'true' : 'false') + '">직접 입력</button>' +
         '</div>' +
         '<div class="field" id="feeRateWrap"' + (s.feeMode === 'rate' ? '' : ' hidden') + '>' +
-          '<label class="flabel" for="sFeeRate">수수료율 (총 수입 기준)</label>' +
+          '<label class="flabel" for="sFeeRate">수수료율 (배달 수입 기준)</label>' +
           '<div class="inwrap"><input id="sFeeRate" data-set="feeRate" inputmode="decimal" placeholder="0" value="' + s.feeRate + '"><span class="unit">%</span></div></div>' +
         '<div class="field" id="feeFixedWrap"' + (s.feeMode === 'fixed' ? '' : ' hidden') + '>' +
           '<label class="flabel" for="sFeeFixed">하루 고정 수수료</label>' +
@@ -2930,7 +2970,7 @@
       var modeTxt = s.ledgerIncomeMode === 'net'
         ? '배달 순수익(모든 배달 비용을 뺀 후)을 수입으로 잡아요. 이때는 배달 지출을 따로 더하지 않아요.'
         : (s.ledgerAutoExpense
-          ? '총수입에서 원천징수·수수료·일차감을 뺀 정산금액을 수입으로, 유류비·식비·리스·보험·정비·소모품은 지출로 자동으로 넣어요.'
+          ? '세전 총수입(배달 수입 + 미션 수입)에서 원천징수·수수료·일차감을 뺀 정산금액을 수입으로, 유류비·식비·리스·보험·정비·소모품은 지출로 자동으로 넣어요.'
           : '정산금액을 수입으로만 넣고, 배달 지출은 가계부 지출에 자동으로 넣지 않아요.');
       lp.textContent = (s.ledgerBasis === 'workday' ? '운행일에 ' : '정산 입금일에 ') + modeTxt;
     }
@@ -2940,11 +2980,11 @@
     if (ipP) ipP.textContent = payDayPreviewText('보험료', s.insurancePayDay);
     var wp = $('#setWhPreview');
     if (wp) wp.textContent = s.withholdingOn ?
-      ('총 수입 100,000원이면 원천징수 ' + C.fmtWon(Math.round(100000 * s.withholdingRate / 100))) :
+      ('배달 수입 100,000원이면 원천징수 ' + C.fmtWon(Math.round(100000 * s.withholdingRate / 100))) :
       '원천징수를 빼지 않고 계산해요';
     var feep = $('#setFeePreview');
     if (feep) feep.textContent = s.feeMode === 'rate' ?
-      ('총 수입 100,000원이면 수수료 ' + C.fmtWon(Math.round(100000 * s.feeRate / 100))) :
+      ('배달 수입 100,000원이면 수수료 ' + C.fmtWon(Math.round(100000 * s.feeRate / 100))) :
       s.feeMode === 'fixed' ? ('하루 ' + C.fmtWon(s.feeFixed) + '을 수수료로 빼요') :
       '일별 화면에서 그날 수수료를 직접 입력해요';
   }
@@ -3396,7 +3436,7 @@
     var d = todayStr();
     var rec = realDays[d] || sampleDays[d];
     if (!rec || C.isDayEmpty(rec)) return '';
-    var inc = C.toInt(rec.income);
+    var inc = C.toInt(rec.income) + C.toInt(rec.missionIncome);
     if (!inc || inc <= 0) return '';
     var days = Math.max(1, Math.ceil(pace.remaining / inc));
     return '오늘 세전 총수입 ' + C.fmtWon(inc) + '씩 벌면 이대로 ' + days + '일이면 달성';
@@ -3412,7 +3452,7 @@
       var samp = sampleDays[e.date] && !realDays[e.date];
       rows += '<div class="glrow">' +
         '<span class="glmain"><span class="glmemo">' + C.fmtMD(e.date) + ' (' + C.weekdayName(e.date) + ')' + (samp ? ' <span class="gsamp">예시</span>' : '') + '</span>' +
-        '<span class="glsub">세전 총수입</span></span>' +
+        '<span class="glsub">' + (e.mission > 0 ? '세전 총수입 · 미션 ' + C.fmtWon(e.mission) + ' 포함' : '세전 총수입') + '</span></span>' +
         '<span class="glamt in">' + C.fmtWon(e.income) + '</span></div>';
     }
     if (!rows) rows = '<p class="gempty">이 기간에 기록한 배달 기록이 아직 없어요.</p>';
