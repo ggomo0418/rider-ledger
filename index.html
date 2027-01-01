@@ -1366,24 +1366,62 @@
       dues: dueArr
     };
   }
+  /* 예전·변형 백업에서 목록이 배열이 아니라 {id: 항목} 맵으로 들어 있거나
+     필드 이름이 다를 때도 읽어 준다. */
+  function backupList(obj, key, altKey) {
+    var v = obj ? obj[key] : null;
+    if (v == null && altKey && obj) v = obj[altKey];
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') {
+      var out = [], bks = Object.keys(v);
+      for (var i = 0; i < bks.length; i++) {
+        var it = v[bks[i]];
+        if (!it || typeof it !== 'object') continue;
+        if (!it.id) {
+          var cp = {};
+          for (var fk in it) if (Object.prototype.hasOwnProperty.call(it, fk)) cp[fk] = it[fk];
+          cp.id = bks[i];
+          it = cp;
+        }
+        out.push(it);
+      }
+      return out;
+    }
+    return [];
+  }
   function parseBackup(text) {
     var obj;
     try { obj = JSON.parse(text); } catch (e) { throw new Error('JSON 파일을 읽지 못했어요.'); }
-    if (!obj || typeof obj !== 'object' || obj.app !== 'rider-ledger' || !obj.days || typeof obj.days !== 'object') {
+    if (!obj || typeof obj !== 'object' || obj.app !== 'rider-ledger') {
       throw new Error('배달 수익 정리 백업 파일이 아니에요.');
     }
     var days = {}, count = 0, invalid = 0;
-    var ks = Object.keys(obj.days);
+    var srcDays = (obj.days && typeof obj.days === 'object' && !Array.isArray(obj.days)) ? obj.days : {};
+    var ks = Object.keys(srcDays);
     for (var i = 0; i < ks.length; i++) {
       var k = ks[i];
       if (!isValidDateStr(k)) { invalid += 1; continue; }
-      var rec = sanitizeDay(obj.days[k]);
+      var rec = sanitizeDay(srcDays[k]);
       if (isDayEmpty(rec)) continue;
       days[k] = rec;
       count += 1;
     }
     var ledger = {}, ledgerCount = 0;
-    if (obj.ledger && typeof obj.ledger === 'object') {
+    if (Array.isArray(obj.ledger)) {
+      /* [{date:'YYYY-MM-DD', type, amount, cat, memo}] 평면 목록 형태도 허용 */
+      for (var ai = 0; ai < obj.ledger.length; ai++) {
+        var raw = obj.ledger[ai] || {};
+        var ad = isValidDateStr(raw.date) ? raw.date : (isValidDateStr(raw.d) ? raw.d : '');
+        if (!ad) continue;
+        if (!ledger[ad]) ledger[ad] = [];
+        ledger[ad].push(raw);
+      }
+      var aks = Object.keys(ledger);
+      for (var aj = 0; aj < aks.length; aj++) {
+        var alist = sanitizeLedgerList(ledger[aks[aj]]);
+        if (alist.length) { ledger[aks[aj]] = alist; ledgerCount += alist.length; } else delete ledger[aks[aj]];
+      }
+    } else if (obj.ledger && typeof obj.ledger === 'object') {
       var lks = Object.keys(obj.ledger);
       for (var j = 0; j < lks.length; j++) {
         var lk = lks[j];
@@ -1393,21 +1431,21 @@
       }
     }
     var savings = [];
-    if (Array.isArray(obj.savings)) {
-      for (var si = 0; si < obj.savings.length; si++) {
-        var sg2 = sanitizeGoal(obj.savings[si]);
-        if (sg2.id && sg2.name && sg2.target > 0) savings.push(sg2);
-      }
+    var savSrc = backupList(obj, 'savings', 'goals');
+    for (var si = 0; si < savSrc.length; si++) {
+      var sg2 = sanitizeGoal(savSrc[si]);
+      if (sg2.id && sg2.name && sg2.target > 0) savings.push(sg2);
     }
     var dues = [];
-    if (Array.isArray(obj.dues)) {
-      for (var dj = 0; dj < obj.dues.length; dj++) {
-        var du2 = sanitizeDue(obj.dues[dj]);
-        if (du2.id && du2.name && du2.amount > 0 && du2.date) dues.push(du2);
-      }
+    var dueSrc = backupList(obj, 'dues', 'dueList');
+    for (var dj = 0; dj < dueSrc.length; dj++) {
+      var du2 = sanitizeDue(dueSrc[dj]);
+      if (du2.id && du2.name && du2.amount > 0 && du2.date) dues.push(du2);
     }
+    var settingsRaw = (obj.settings && typeof obj.settings === 'object' && !Array.isArray(obj.settings)) ? obj.settings : null;
     return {
-      settings: obj.settings && typeof obj.settings === 'object' ? sanitizeSettings(obj.settings) : null,
+      settings: settingsRaw ? sanitizeSettings(settingsRaw) : null,
+      settingsRaw: settingsRaw,
       days: days,
       count: count,
       invalid: invalid,
@@ -1972,9 +2010,23 @@
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
+  /* 아이콘은 외부 스프라이트/`<use>` 없이 SVG 경로를 직접 그린다.
+     (iOS Safari·웹뷰에서 심볼이 없으면 빈 네모로 보이던 문제 방지) */
+  var ICON_PATHS = {
+    'chevron-left': 'M15 5l-7 7 7 7',
+    'chevron-right': 'M9 5l7 7-7 7',
+    'chevron-down': 'M5 9l7 7 7-7',
+    'plus': 'M12 5v14M5 12h14',
+    'minus': 'M5 12h14',
+    'trash': 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+    'download': 'M12 4v11M7 11l5 5 5-5M5 20h14',
+    'upload': 'M12 16V5M7 9l5-5 5 5M5 20h14',
+    'check': 'M5 12l5 5 9-10'
+  };
   function icon(name, size) {
     var st = size ? ' style="width:' + size + 'px;height:' + size + 'px"' : '';
-    return '<svg class="glyph" aria-hidden="true"' + st + '><use href="#glyph-' + name + '"></use></svg>';
+    var d = ICON_PATHS[name] || '';
+    return '<svg class="glyph" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"' + st + '><path d="' + d + '"></path></svg>';
   }
 
   var settings = C.DEFAULT_SETTINGS;
@@ -2181,7 +2233,6 @@
     var pills = '<span class="hp">정산 예정 ' + C.fmtSettlementLong(si.date) + '</span>';
     if (si.skippedCount > 0) pills += '<span class="hp">공휴일 ' + si.skippedCount + '일 제외</span>';
     if (!C.isDayEmpty(state.rec)) pills += '<span class="hp accent">입금 예정 ' + C.fmtWon(C.deliveryDeposit(c)) + '</span>';
-    if (c.missionIncome > 0) pills += '<span class="hp">미션 수입 +' + C.fmtWon(c.missionIncome) + '</span>';
     var goalHTML = '';
     if (settings.dailyGoal > 0) {
       var pct = c.net > 0 ? (c.net / settings.dailyGoal * 100) : 0;
@@ -2193,7 +2244,7 @@
         '<div class="hg-track"><div class="hg-fill" style="width:' + w + '%"></div></div></div>';
     }
     var stats = [
-      ['세전 총수입', C.fmtWon(c.gross), c.missionIncome > 0 ? ('미션 ' + C.fmtCompact(c.missionIncome) + ' 포함') : ''],
+      ['순수익', C.fmtWon(c.net), ''],
       ['총 지출·공제', C.fmtWon(c.totalDeduct), ''],
       ['총 콜 수', C.fmtNum(c.calls) + '콜', ''],
       ['평균단가', c.calls > 0 ? C.fmtWon(c.avgUnit) : '–', c.missionIncome > 0 ? '배달 기준' : ''],
@@ -2204,8 +2255,10 @@
     for (var i = 0; i < stats.length; i++) {
       statsHTML += '<div class="hs"><div class="hs-l">' + stats[i][0] + '</div><div class="hs-v">' + stats[i][1] + '</div>' + (stats[i][2] ? '<div class="hs-s">' + stats[i][2] + '</div>' : '') + '</div>';
     }
-    return '<div class="hero-label">순수익</div>' +
-      '<div class="hero-num">' + C.fmtNum(c.net) + '<span class="hero-won">원</span></div>' +
+    var heroSub = c.missionIncome > 0 ? ('배달 ' + C.fmtWon(c.income) + ' + 미션 ' + C.fmtWon(c.missionIncome)) : '';
+    return '<div class="hero-label">총 수입</div>' +
+      '<div class="hero-num">' + C.fmtNum(c.gross) + '<span class="hero-won">원</span></div>' +
+      (heroSub ? '<div class="hero-sub">' + heroSub + '</div>' : '') +
       '<div class="hero-pills" id="settleDay">' + pills + '</div>' +
       '<div class="hero-stats">' + statsHTML + '</div>' + goalHTML;
   }
@@ -2376,7 +2429,7 @@
     var html = nav +
       '<div class="day-grid">' +
         '<div class="col">' +
-          '<section class="hero" id="heroDay" aria-label="하루 순수익">' + heroHTML(date, c) + '</section>' +
+          '<section class="hero" id="heroDay" aria-label="하루 총 수입">' + heroHTML(date, c) + '</section>' +
           '<div id="dayPayWrap">' + payBannerHTML(date) + '</div>' +
           '<section class="card" id="breakdownDay">' + breakdownHTML(date, c) + '</section>' +
         '</div>' +
@@ -2916,7 +2969,7 @@
           '<button type="button" class="btn ghost" data-act="backup">' + icon('download') + 'JSON 백업</button>' +
           '<button type="button" class="btn ghost" data-act="restore">' + icon('upload') + 'JSON 복원</button>' +
         '</div>' +
-        '<p class="preview">CSV와 백업에는 실제 기록만 담겨요(예시 데이터 제외). 복원하면 백업에 있는 날짜·가계부·설정을 덮어써요.</p>' +
+        '<p class="preview">CSV와 JSON 백업에는 실제 기록만 담겨요(예시 데이터 제외). JSON 백업에는 일별 기록 · 설정 · 가계부(생활비) · 목표 · 돈 나갈 것이 모두 들어가고, 복원하면 백업에 있는 항목을 덮어써요.</p>' +
       '</section>' +
 
       '<section class="card">' +
@@ -3047,8 +3100,11 @@
   }
   function exportBackup() {
     var b = C.buildBackup(realDays, settings, new Date().toISOString(), ledger, goalList(), dueList());
-    downloadFile('배달수익_백업_' + todayStr() + '.json', JSON.stringify(b, null, 2), 'application/json');
-    toast('백업 파일을 만들었어요 · ' + Object.keys(realDays).length + '일');
+    /* 같은 날 여러 번 백업해도 파일 이름이 겹쳐 예전 파일과 섞이지 않게 시:분까지 붙인다. */
+    var now = new Date();
+    var stamp = todayStr() + '_' + ('0' + now.getHours()).slice(-2) + ('0' + now.getMinutes()).slice(-2);
+    downloadFile('배달수익_백업_' + stamp + '.json', JSON.stringify(b, null, 2), 'application/json');
+    toast('백업 파일을 만들었어요 · ' + Object.keys(realDays).length + '일 · 목표 ' + b.savings.length + '개 · 돈 나갈 것 ' + b.dues.length + '건');
   }
   function addSample() {
     var ks = Object.keys(sampleDays), i;
@@ -3091,11 +3147,27 @@
       toast('백업에 복원할 기록이 없어요');
       return;
     }
-    var body = '백업에 있는 기록 ' + res.count + '일' + (res.settings ? '과 설정' : '') + (res.ledgerCount ? ', 가계부 ' + res.ledgerCount + '건' : '') + (res.savingsCount ? ', 차곡차곡 목표 ' + res.savingsCount + '개' : '') + (res.duesCount ? ', 돈 나갈 것 ' + res.duesCount + '건' : '') + '을 지금 기록에 덮어써요. 백업에 없는 날짜는 그대로 남아요.';
+    /* 어떤 항목이 들어 있고 어떤 항목이 0건인지 항상 다 보여 준다.
+       (예전 백업 파일처럼 목표·지출이 아예 들어 있지 않은 경우 바로 알 수 있게) */
+    var lines = [
+      '일별 기록 ' + res.count + '일',
+      '가계부(생활비) ' + res.ledgerCount + '건',
+      '목표 ' + res.savingsCount + '개',
+      '돈 나갈 것 ' + res.duesCount + '건',
+      (res.settingsRaw ? '설정 포함' : '설정 없음')
+    ];
+    var body = '이 백업에는 ' + lines.join(' · ') + '이(가) 들어 있어요.\n지금 기록에 덮어써요(백업에 없는 날짜·항목은 그대로 남아요).';
+    if (!res.savingsCount && !res.duesCount && !res.ledgerCount) {
+      body += '\n\n⚠ 이 백업 파일에는 목표·지출(가계부·돈 나갈 것)이 하나도 들어 있지 않아요. 예전에 받아 둔 백업이면 최신 백업 파일로 다시 복원해 주세요.';
+    }
     showModal({ title: '백업을 복원할까요?', body: body, okLabel: '복원' }).then(function (ok) {
       if (!ok) return;
-      if (res.settings) {
-        settings = res.settings;
+      if (res.settingsRaw) {
+        /* 이전 형식 백업의 설정에 없는 항목(예: 옛 백업의 고정 생활비)은 지금 설정을 그대로 유지한다. */
+        var base = {}, sk;
+        for (sk in settings) if (Object.prototype.hasOwnProperty.call(settings, sk)) base[sk] = settings[sk];
+        for (sk in res.settingsRaw) if (Object.prototype.hasOwnProperty.call(res.settingsRaw, sk)) base[sk] = res.settingsRaw[sk];
+        settings = C.sanitizeSettings(base);
         lsSet(SETTINGS_KEY, JSON.stringify(settings));
       }
       var keys = Object.keys(res.days);
@@ -3126,14 +3198,21 @@
         dues[rd.id] = rd;
         lsSet(DUE_PREFIX + rd.id, JSON.stringify(rd));
       }
+      /* 저장소에 실제로 들어간 값을 다시 읽어 화면과 메모리 상태를 확실히 맞춘다. */
+      settings = loadSettings();
+      loadDays();
+      loadLedger();
+      loadGoals();
+      loadDues();
       updateSampleBanner();
       renderTab(state.tab);
       var parts = [];
-      if (keys.length) parts.push(keys.length + '일');
-      if (gsav.length) parts.push('차곡차곡 ' + gsav.length + '개');
+      if (keys.length) parts.push('일별 ' + keys.length + '일');
+      if (lkeys.length) parts.push('가계부 ' + lkeys.length + '일');
+      if (gsav.length) parts.push('목표 ' + gsav.length + '개');
       if (gdue.length) parts.push('돈 나갈 것 ' + gdue.length + '건');
-      if (lkeys.length && !keys.length && !gsav.length && !gdue.length) parts.push('가계부');
-      toast('백업을 복원했어요 · ' + (parts.length ? parts.join(' · ') : keys.length + '일'));
+      if (res.settingsRaw) parts.push('설정');
+      toast('백업을 복원했어요 · ' + (parts.length ? parts.join(' · ') : '변경 없음'));
     });
   }
 
