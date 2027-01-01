@@ -1147,7 +1147,9 @@
     s = s || DEFAULT_SETTINGS;
     /* income = 배달 수입(콜 수입). missionIncome = 배달앱 미션 수입(별도 입력).
        세전 총수입 gross = 배달 수입 + 미션 수입.
-       원천징수·수수료는 기존처럼 배달 수입(income) 기준으로만 계산한다. */
+       원천징수는 세전 총수입(배달 + 미션) 합계에서 뗀다 — 배민커넥트 정산명세서에서
+       미션비가 '기타-지급성(원천세적용)'으로 (배달료 + 미션비) 합계에 3.3% 원천징수됨.
+       수수료(플랫폼 수수료)는 기존처럼 배달 수입(income) 기준으로만 계산한다. */
     var income = toInt(rec.income);
     var missionIncome = toInt(rec.missionIncome);
     var gross = income + missionIncome;
@@ -1163,7 +1165,7 @@
       if (it.t === 'supply') supply += amt; else repair += amt;
     }
     var specialTotal = repair + supply;
-    var withholding = s.withholdingOn ? Math.round(income * toRate(s.withholdingRate) / 100) : 0;
+    var withholding = s.withholdingOn ? Math.round(gross * toRate(s.withholdingRate) / 100) : 0;
     var fee = computeFee(income, rec, s);
     var fixed = fixedDaily(dateStrValue, s);
     var totalDeduct = withholding + fee + fixed.total + fuel + food + specialTotal;
@@ -2243,7 +2245,7 @@
     }
     var rows = [];
     if (settings.withholdingOn) {
-      rows.push(drow('원천징수 ' + C.fmtPct(settings.withholdingRate), '', c.withholding));
+      rows.push(drow('원천징수 ' + C.fmtPct(settings.withholdingRate), c.missionIncome > 0 ? '배달 + 미션 합산 기준' : '', c.withholding));
     }
     var feeLabel = settings.feeMode === 'rate' ? ('수수료 ' + C.fmtPct(settings.feeRate)) :
       settings.feeMode === 'fixed' ? '수수료 (하루 고정)' : '수수료 (직접 입력)';
@@ -2980,7 +2982,7 @@
     if (ipP) ipP.textContent = payDayPreviewText('보험료', s.insurancePayDay);
     var wp = $('#setWhPreview');
     if (wp) wp.textContent = s.withholdingOn ?
-      ('배달 수입 100,000원이면 원천징수 ' + C.fmtWon(Math.round(100000 * s.withholdingRate / 100))) :
+      ('배달 + 미션 합산 100,000원이면 원천징수 ' + C.fmtWon(Math.round(100000 * s.withholdingRate / 100))) :
       '원천징수를 빼지 않고 계산해요';
     var feep = $('#setFeePreview');
     if (feep) feep.textContent = s.feeMode === 'rate' ?
